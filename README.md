@@ -23,6 +23,7 @@ Say **"beru"** to wake it. It checks that the voice matches the enrolled voicepr
 ```
 phone/      Phone prototype (wake word, voiceprint, answers)
 earring/    Firmware starting points for the ear ruby and lip microphone
+python/     Python version of all the codes (phone brain + firmware)
 images/     Concept design images
 ```
 
@@ -37,6 +38,15 @@ Arduino / nRF52840 starting points:
 - `earring/firmware-ear-ruby.ino` — BLE audio receiver, bone-conduction playback, battery reporting.
 - `earring/firmware-lip-mic.ino` — PDM MEMS microphone streaming voice to the phone, muted while the ear ruby is speaking.
 - `earring/beru-protocol.h` and `earring/PROTOCOL.md` — shared BLE protocol: services, packets, states (IDLE / LISTENING / ANSWERING / OFF), battery reporting, reconnect.
+
+## Python version
+
+All the codes also exist in Python, in [`python/`](python/):
+
+- `python/beru_phone.py` — phone/computer brain: wake word "beru" / "بيرو", stop word "end", voiceprint enrollment, example answers. Text mode works with the standard library only: `python3 beru_phone.py --text`
+- `python/beru_protocol.py` — shared BLE protocol constants, states, and packet encode/decode.
+- `python/firmware_ear_ruby.py` and `python/firmware_lip_mic.py` — CircuitPython-style firmware for the ear ruby and lip microphone.
+- `python/test_beru.py` — unit tests: `python3 -m unittest test_beru -v`
 
 ## Parts list
 
