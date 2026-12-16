@@ -1,3 +1,5 @@
+> Honest status: hardware not built; BLE not tested. MIT 2026.
+
 # SMART VOICE EARRING – BERU AI
 
 ## Project Overview
