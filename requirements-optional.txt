@@ -1,0 +1,6 @@
+# Core + tests need only the Python standard library.
+# Optional, for live voice / real BLE on a computer:
+SpeechRecognition
+PyAudio
+pyttsx3
+bleak
