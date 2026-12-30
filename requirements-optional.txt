@@ -1,5 +1,8 @@
-# Core + tests need only the Python standard library.
-# Optional, for live voice / real BLE on a computer:
+# Core code and tests need only the Python standard library.
+# These optional packages enable live voice and real BLE on a computer.
+# Note: SpeechRecognition's Google Web Speech API sends captured audio
+# to Google for transcription. Real BLE via bleak is code-ready but has
+# not been tested on physical earring hardware yet.
 SpeechRecognition
 PyAudio
 pyttsx3
