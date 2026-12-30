@@ -12,6 +12,10 @@ wearable electronics must use suitable parts under qualified supervision.
 - [ ] Answer spoken aloud; returns to IDLE afterwards
 - [ ] Internet off → spoken error, program keeps running
 - [ ] Mic-active indicator visible while listening; no secret recording
+- [ ] Private mode stops capture immediately and does not reopen the mic
+- [ ] Wake-plus-question in one utterance ("beru, what time is it?")
+- [ ] A question containing the word "end" does not switch the device off
+- [ ] Confirm the user understands live STT audio is sent to Google
 - [ ] Mean response time + failure count over a fixed 20-question set
 
 ## Stage C — BLE proof (dev boards, ~12 mm class test units)
@@ -27,6 +31,9 @@ wearable electronics must use suitable parts under qualified supervision.
 - [ ] Audio intelligibility in quiet and street noise (listener test)
 - [ ] Comfort/weight over 1 hour; skin irritation check
 - [ ] Battery runtime measured (not estimated) at typical use
+- [ ] Sound leakage measured: can a bystander understand the answer?
+- [ ] Size/weight recorded as built (first prototype ~12 mm target;
+      8 mm only claimed if actually achieved and measured)
 - [ ] Temperature during use and charging within safe limits
 - [ ] Hygiene/cleaning of lip piece assessed
 

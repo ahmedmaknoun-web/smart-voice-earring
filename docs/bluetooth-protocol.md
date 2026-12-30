@@ -1,4 +1,4 @@
-# Bluetooth LE protocol v2 — GATT specification
+# Bluetooth LE protocol — GATT specification
 
 Status: **specified and simulated; not tested on physical hardware.**
 Bonding + encryption are mandatory before voice data flows in any product.
@@ -13,7 +13,7 @@ Service `be000001-1a2b-4c3d-8e5f-000000000001`
 | Control | `be000004-…` | Write | phone → ear | [state, volume 0–100] |
 | Status | `be000005-…` | Read + Notify | ear → phone | [state, battery %, flags] |
 
-## Lip microphone — advertises `Beru-LipMic`
+## Mouth-side microphone — advertises `Beru-LipMic`
 Service `be000011-1a2b-4c3d-8e5f-000000000001`
 
 | Characteristic | UUID suffix | Properties | Direction | Format |
@@ -40,5 +40,8 @@ Status flags: `0x01` charging, `0x02` low battery (<15%), `0x04` mic active.
 - Battery + status notify every 30 s and on change.
 - On disconnect: stop audio/streaming, re-advertise fast 30 s then slow.
 - Phone reconnects with exponential backoff (1 s, 2 s, 4 s, …; 5 attempts).
-- Mic streams only voice-active frames in IDLE, all frames in LISTENING,
-  muted in ANSWERING. Mic-active must be visible to the user.
+- Mic does not stream in IDLE or OFF, streams in LISTENING, and is
+  muted in ANSWERING. How the wake word is detected without streaming
+  (on-device acoustic model vs push-to-talk) is still to be proven on
+  hardware; until then the phone-side software checks transcripts.
+  Mic-active must be visible to the user whenever it streams.
