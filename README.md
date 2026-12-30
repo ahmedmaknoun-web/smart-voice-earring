@@ -1,5 +1,7 @@
 # Smart Voice Earring
 
+**Project:** https://github.com/ahmedmaknoun-web/smart-voice-earring
+
 A visible, no-camera voice-assistant earring concept, with the phone as
 the brain.
 
