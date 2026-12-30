@@ -5,8 +5,9 @@ Text-level detector for the phone loop. A real always-on acoustic model
 accuracy in noise is NOT claimed here. This layer reduces false activations
 vs V2 substring matching and supports disable + push-to-talk.
 """
-import re
 import time
+
+from .protocol import tokenize
 
 WAKE_TOKENS = {"beru", "بيرو", "بيروو"}
 
@@ -23,12 +24,13 @@ class WakeWordDetector:
         self.rejected_cooldown = 0
 
     def detect(self, text):
+        if not (text or "").strip():
+            return False
         if self.push_to_talk:
             return True            # user explicitly pressed; no wake needed
         if not self.enabled:
             return False
-        tokens = re.findall(r"[^\s,.!?؟،]+", (text or "").strip().lower())
-        if not any(t in WAKE_TOKENS for t in tokens):
+        if not any(t in WAKE_TOKENS for t in tokenize(text)):
             return False
         now = self._clock()
         if now - self._last_fire < self.cooldown_s:

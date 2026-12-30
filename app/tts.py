@@ -2,7 +2,7 @@
 from .logging_setup import get_logger
 from .stt import detect_language
 
-log = get_logger("beru.tts")
+log = get_logger("smart_voice_earring.tts")
 
 
 class TextToSpeech:
@@ -36,7 +36,9 @@ class TextToSpeech:
             engine.runAndWait()
             return True
         except Exception as e:
-            log.warning("TTS failed (%s)", type(e).__name__)
+            log.warning("TTS failed (%s); printing from now on",
+                        type(e).__name__)
+            self._engine = None
             return False
 
     @staticmethod

@@ -10,9 +10,10 @@ from .logging_setup import get_logger
 from .protocol import (EAR_AUDIO_IN_UUID, EAR_BATTERY_UUID, EAR_CONTROL_UUID,
                        EAR_SERVICE_UUID, LIP_AUDIO_OUT_UUID, LIP_BATTERY_UUID,
                        LIP_CONTROL_UUID, LIP_SERVICE_UUID, BeruState,
-                       SequenceTracker, decode_audio_packet, encode_control)
+                       LOW_BATTERY_PERCENT, SequenceTracker,
+                       decode_audio_packet, encode_control)
 
-log = get_logger("beru.device")
+log = get_logger("smart_voice_earring.device")
 
 
 class DeviceError(Exception):
@@ -21,6 +22,8 @@ class DeviceError(Exception):
 
 def reconnect_delays(max_attempts, base_delay_s):
     """Exponential backoff schedule: base, 2*base, 4*base, ..."""
+    if max_attempts < 0 or base_delay_s < 0:
+        raise ValueError("attempts and base delay must be >= 0")
     return [base_delay_s * (2 ** i) for i in range(max_attempts)]
 
 
@@ -29,7 +32,7 @@ class SimulatedDevice:
 
     def __init__(self, battery_percent=87, fail_connects=0):
         self.connected = False
-        self.battery_percent = battery_percent
+        self.battery_percent = max(0, min(100, int(battery_percent)))
         self.state = BeruState.IDLE
         self.volume = 70
         self.received_audio = []
@@ -47,6 +50,8 @@ class SimulatedDevice:
         return True
 
     def connect_with_retry(self, max_attempts=5, base_delay_s=1.0, sleep=time.sleep):
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be >= 1")
         last = None
         for delay in [0] + reconnect_delays(max_attempts - 1, base_delay_s):
             if delay:
@@ -81,9 +86,9 @@ class SimulatedDevice:
         return self.battery_percent
 
     def status(self):
-        return {"connected": self.connected, "state": self.state,
+        return {"connected": self.connected, "state": self.state.name,
                 "battery_percent": self.battery_percent,
-                "low_battery": self.battery_percent < 15,
+                "low_battery": self.battery_percent < LOW_BATTERY_PERCENT,
                 "packets_received": self.tracker.received,
                 "packets_lost": self.tracker.lost}
 
@@ -110,18 +115,41 @@ class BleDevice:
             from bleak import BleakClient, BleakScanner
         except ImportError as e:
             raise DeviceError("bleak not installed: pip install bleak") from e
-        for role, name in (("ear", self.config.ble_ear_name),
-                           ("lip", self.config.ble_lip_name)):
-            device = await BleakScanner.find_device_by_name(name, timeout=10)
-            if device is None:
-                raise DeviceError("%s (%s) not found" % (role, name))
-            client = BleakClient(device)
-            await client.connect()
-            self.clients[role] = client
-            log.info("BLE %s connected", role)
+        try:
+            for role, name in (("ear", self.config.ble_ear_name),
+                               ("lip", self.config.ble_lip_name)):
+                device = await BleakScanner.find_device_by_name(
+                    name, timeout=10)
+                if device is None:
+                    raise DeviceError("%s (%s) not found" % (role, name))
+                client = BleakClient(device)
+                await client.connect()
+                self.clients[role] = client
+                log.info("BLE %s connected", role)
+        except Exception:
+            await self.disconnect()   # never leave one piece connected
+            raise
         return True
 
-    async def battery(self, role):  # pragma: no cover - needs hardware
+    async def disconnect(self):  # pragma: no cover - needs hardware
+        for client in self.clients.values():
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
+        self.clients = {}
+
+    async def send_control(self, state, volume=70):  # pragma: no cover
+        if set(self.clients) != {"ear", "lip"}:
+            raise DeviceError("ear and lip must both be connected")
+        data = encode_control(state, volume)
+        for role in ("ear", "lip"):
+            await self.clients[role].write_gatt_char(
+                self.CHARS[role + "_control"], data)
+
+    async def battery(self, role="ear"):  # pragma: no cover - hardware
+        if role not in ("ear", "lip"):
+            raise DeviceError("unknown role %r (ear or lip)" % (role,))
         client = self.clients.get(role)
         if client is None:
             raise DeviceError("%s not connected" % role)

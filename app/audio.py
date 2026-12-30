@@ -29,14 +29,19 @@ def read_wav_mono(path):
         raise AudioError("cannot read WAV: %s" % e) from e
     if width != 2:
         raise AudioError("only 16-bit WAV supported, got %d bytes/sample" % width)
+    if channels < 1:
+        raise AudioError("WAV has no channels")
+    raw = raw[:len(raw) - (len(raw) % 2)]       # drop a truncated byte
     ints = struct.unpack("<%dh" % (len(raw) // 2), raw)
-    if channels > 1:
-        ints = ints[::channels]
+    if channels > 1:                              # downmix, do not drop
+        usable = len(ints) - (len(ints) % channels)
+        ints = [sum(ints[i:i + channels]) / channels
+                for i in range(0, usable, channels)]
     return [s / 32768.0 for s in ints], rate
 
 
 def samples_to_8bit_pcm(samples):
-    return bytes(max(0, min(255, int(s * 127) + 128)) for s in samples)
+    return bytes(max(0, min(255, int(round(s * 127)) + 128)) for s in samples)
 
 
 class MicrophoneInput:
@@ -75,6 +80,9 @@ class VoiceActivityDetector:
 
     def __init__(self, ratio=3.0, hangover_frames=5, silence_frames=8,
                  min_floor=0.005):
+        if ratio <= 0 or hangover_frames < 0 or silence_frames < 1 \
+                or min_floor < 0:
+            raise ValueError("invalid VAD parameters")
         self.ratio, self.hangover_frames = ratio, hangover_frames
         self.silence_frames, self.min_floor = silence_frames, min_floor
         self.noise_floor = min_floor
@@ -117,6 +125,7 @@ def noise_gate(samples, floor=0.01, attenuation=0.1):
     remove DC offset (rumble). Not a substitute for spectral denoise on DSP."""
     if not samples:
         return []
+    attenuation = max(0.0, min(1.0, attenuation))
     dc = sum(samples) / len(samples)
     return [(s - dc) if abs(s - dc) >= floor else (s - dc) * attenuation
             for s in samples]

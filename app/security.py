@@ -19,8 +19,11 @@ class PrivacySettings:
 
 def redact(text):
     """Strip likely secrets from log lines."""
-    text = re.sub(r"(sk-[A-Za-z0-9_-]{8,})", "[REDACTED]", str(text))
+    text = str(text)
+    text = re.sub(r"(sk-[A-Za-z0-9_-]{8,})", "[REDACTED]", text)
     text = re.sub(r"(Bearer\s+)[A-Za-z0-9._-]+", r"\1[REDACTED]", text)
+    text = re.sub(r"(?i)((?:api[_-]?key|access[_-]?token|password|secret)"
+                  r"\s*[=:]\s*)\S+", r"\1[REDACTED]", text)
     return text
 
 
@@ -35,6 +38,8 @@ class PairingRegistry:
         return hashlib.sha256(str(address).encode()).hexdigest()
 
     def pair(self, name, address):
+        if not name or not address:
+            raise ValueError("pairing needs a device name and address")
         self._allowed.add((name, self._hash(address)))
 
     def is_allowed(self, name, address):

@@ -1,12 +1,19 @@
 """Speech-to-text with Arabic/English handling.
 
 Language strategy: explicit config wins; "auto" tries ar-TN first, then
-en-US, and reports which language produced the transcript. Text input is
-always available for testing without a microphone or network.
+en-US, and reports which language produced the transcript. That order can
+mis-transcribe English as Arabic, and Tunisian-dialect accuracy is
+unproven — set STT_LANGUAGE explicitly when you know the language.
+
+Privacy: the optional live path uses SpeechRecognition's Google Web
+Speech API, so captured audio is sent to Google for transcription,
+including phrases spoken before the wake word (the wake check runs on
+the transcript). Text input is always available without a microphone
+or network.
 """
 from .logging_setup import get_logger
 
-log = get_logger("beru.stt")
+log = get_logger("smart_voice_earring.stt")
 ARABIC_RANGE = range(0x0600, 0x0700)
 
 
@@ -14,9 +21,17 @@ class STTError(Exception):
     pass
 
 
+_FRENCH_WORDS = {"bonjour", "merci", "comment", "pourquoi", "heure",
+                 "quel", "quelle", "est", "je", "tu", "vous"}
+
+
 def detect_language(text):
-    if any(ord(c) in ARABIC_RANGE for c in (text or "")):
+    text = text or ""
+    if any(ord(c) in ARABIC_RANGE for c in text):
         return "ar"
+    words = set(text.lower().replace("?", " ").split())
+    if words & _FRENCH_WORDS or any(c in text for c in "àâéèêëîïôùûç"):
+        return "fr"
     return "en"
 
 
@@ -46,8 +61,11 @@ class SpeechToText:
                 if text and text.strip():
                     log.info("STT ok lang=%s chars=%d", lang, len(text))
                     return text.strip(), lang
+                errors.append("%s: empty transcript" % lang)
             except Exception as e:  # unknown speech / network / quota
                 errors.append("%s: %s" % (lang, type(e).__name__))
+                if type(e).__name__ == "RequestError":
+                    break   # network/quota: another language will not help
         raise STTError("speech not recognized (" + "; ".join(errors) + ")")
 
     @staticmethod

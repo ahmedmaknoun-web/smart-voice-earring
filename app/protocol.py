@@ -3,6 +3,7 @@
 Packet: [seq u16 LE][flags u8][payload ...][crc16 u16 LE]
 CRC covers seq+flags+payload. Audio payload max 180 bytes (MTU 247).
 """
+import re
 from enum import IntEnum
 
 # 128-bit vendor UUIDs (prototype namespace; register before product use)
@@ -47,14 +48,27 @@ WAKE_WORDS = ("beru", "بيرو", "بيروو")
 STOP_WORDS = ("end", "إنهاء", "توقف")
 
 
+_TOKEN_RE = re.compile(r"[^\s,.!?؟،;:()\[\]{}\"'«»]+")
+_ARABIC_MARKS = re.compile(r"[\u064b-\u0652\u0640]")
+
+
+def tokenize(text):
+    """Lowercase word tokens, punctuation stripped, Arabic vowel marks
+    and tatweel removed so "بِيرُو" and "beru," match their plain forms."""
+    cleaned = _ARABIC_MARKS.sub("", (text or "").strip().lower())
+    return _TOKEN_RE.findall(cleaned)
+
+
 def is_wake_word(text):
-    low = (text or "").strip().lower()
-    return any(w in low for w in WAKE_WORDS)
+    """Token-exact: "beru," wakes, "berube" does not."""
+    return any(t in WAKE_WORDS for t in tokenize(text))
 
 
 def is_stop_word(text):
-    low = (text or "").strip().lower()
-    return any(w == low or w in low.split() for w in STOP_WORDS)
+    """True only when the whole utterance is the stop word ("end.").
+    A question that merely contains "end" must not switch the device off."""
+    tokens = tokenize(text)
+    return len(tokens) == 1 and tokens[0] in STOP_WORDS
 
 
 def crc16(data, poly=0xA001, init=0xFFFF):
@@ -103,7 +117,7 @@ class SequenceTracker:
             self.last = seq
             return 0
         gap = (seq - self.last - 1) & 0xFFFF
-        if gap > 0x8000:      # out-of-order / duplicate, not a huge loss
+        if gap >= 0x8000:     # out-of-order / duplicate, not a huge loss
             return 0
         self.lost += gap
         self.last = seq
@@ -118,6 +132,8 @@ def decode_control(data):
     data = bytes(data)
     if len(data) != 2:
         raise ValueError("control packet must be 2 bytes")
+    if data[1] > 100:
+        raise ValueError("volume out of range 0-100")
     return BeruState(data[0]), data[1]
 
 
@@ -137,6 +153,8 @@ def decode_status(data):
     data = bytes(data)
     if len(data) != 3:
         raise ValueError("status packet must be 3 bytes")
+    if data[1] > 100:
+        raise ValueError("battery percent out of range 0-100")
     return {"state": BeruState(data[0]), "battery_percent": data[1],
             "charging": bool(data[2] & STATUS_CHARGING),
             "low_battery": bool(data[2] & STATUS_LOW_BATTERY),
@@ -145,4 +163,6 @@ def decode_status(data):
 
 def battery_percent_from_voltage(volts, v_min=3.3, v_max=4.2):
     """Rough LiPo estimate. Must be calibrated on real hardware."""
+    if v_max <= v_min:
+        raise ValueError("v_max must be greater than v_min")
     return max(0, min(100, int((volts - v_min) / (v_max - v_min) * 100)))

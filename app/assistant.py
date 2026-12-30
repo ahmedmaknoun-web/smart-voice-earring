@@ -9,12 +9,12 @@ import inspect
 
 from .ai import AIError
 from .logging_setup import get_logger
-from .protocol import BeruState, is_stop_word
+from .protocol import BeruState, is_stop_word, tokenize
 from .security import PrivacySettings
 from .voiceprint import Voiceprint
-from .wake_word import WakeWordDetector
+from .wake_word import WAKE_TOKENS, WakeWordDetector
 
-log = get_logger("beru.assistant")
+log = get_logger("smart_voice_earring.assistant")
 ERROR_REPLY_AR = "صار مشكل، عاود جرّب بعد شوية."
 
 
@@ -28,12 +28,15 @@ class Assistant:
         self.wake = wake or WakeWordDetector()
         self.privacy = privacy or PrivacySettings()
         self.state = BeruState.IDLE
-        self.mic_active = False
+
+    @property
+    def mic_active(self):
+        """Derived, so toggling private mode can never leave it stale."""
+        return (self.state == BeruState.LISTENING
+                and not self.privacy.private_mode)
 
     async def _set_state_async(self, state):
         self.state = state
-        self.mic_active = state == BeruState.LISTENING and \
-            not self.privacy.private_mode
         if self.device is not None:
             try:
                 result = self.device.send_control(state)
@@ -44,8 +47,6 @@ class Assistant:
 
     def _set_state(self, state):
         self.state = state
-        self.mic_active = state == BeruState.LISTENING and \
-            not self.privacy.private_mode
         if self.device is not None:
             try:
                 result = self.device.send_control(state)
@@ -55,15 +56,55 @@ class Assistant:
             except Exception as e:
                 log.warning("device control failed: %s", e)
 
+    async def set_private_mode_async(self, enabled):
+        """Private mode is a hard mic-off: entering it leaves LISTENING
+        immediately and tells the device; leaving it stays OFF until the
+        next wake word, so the mic never reopens by itself."""
+        self.privacy.private_mode = bool(enabled)
+        if enabled and self.state != BeruState.OFF:
+            await self._set_state_async(BeruState.OFF)
+        return self.privacy.status()
+
+    def set_private_mode(self, enabled):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.set_private_mode_async(enabled))
+        raise RuntimeError("inside event loop: use set_private_mode_async")
+
+    @staticmethod
+    def _question_after_wake(text):
+        """Text after the wake token in the same utterance, or None.
+        "beru, what time is it?" should ask the question, not drop it."""
+        tokens = tokenize(text)
+        for i, token in enumerate(tokens):
+            if token in WAKE_TOKENS:
+                rest = tokens[i + 1:]
+                return " ".join(rest) if rest else None
+        return None
+
+    async def _answer(self, text):
+        await self._set_state_async(BeruState.ANSWERING)
+        try:
+            answer = await asyncio.to_thread(self.ai.answer, text)
+        except AIError as e:
+            log.warning("AI failed: %s", e)
+            answer = ERROR_REPLY_AR
+        except Exception:
+            log.exception("unexpected AI failure")
+            answer = ERROR_REPLY_AR
+        await self._set_state_async(BeruState.IDLE)
+        return self._reply(answer)
+
     async def handle_text_async(self, text, voice_profile=None):
         text = (text or "").strip()
         if not text:
             return None
-        if self.privacy.private_mode and not is_stop_word(text):
-            return None               # mic off: nothing processed or sent
         if is_stop_word(text):
             await self._set_state_async(BeruState.OFF)
             return self._reply("تمام، تسكرت. قول beru باش نرجع.")
+        if self.privacy.private_mode:
+            return None               # mic off: nothing processed or sent
         if self.state in (BeruState.IDLE, BeruState.OFF):
             if not self.wake.detect(text):
                 return None
@@ -71,20 +112,18 @@ class Assistant:
                 self.wake.reset_cooldown()
                 log.info("wake rejected by experimental voiceprint gate")
                 return None
+            question = self._question_after_wake(text)
+            if question is None and self.wake.push_to_talk:
+                question = text       # explicit press: utterance is the ask
+            if question:
+                if is_stop_word(question):
+                    await self._set_state_async(BeruState.OFF)
+                    return self._reply("تمام، تسكرت. قول beru باش نرجع.")
+                return await self._answer(question)
             await self._set_state_async(BeruState.LISTENING)
             return self._reply("نعم يا صديقي، نسمعك.")
         if self.state == BeruState.LISTENING:
-            await self._set_state_async(BeruState.ANSWERING)
-            try:
-                answer = await asyncio.to_thread(self.ai.answer, text)
-            except AIError as e:
-                log.warning("AI failed: %s", e)
-                answer = ERROR_REPLY_AR
-            except Exception:
-                log.exception("unexpected AI failure")
-                answer = ERROR_REPLY_AR
-            await self._set_state_async(BeruState.IDLE)
-            return self._reply(answer)
+            return await self._answer(text)
         return None
 
     def handle_text(self, text, voice_profile=None):
@@ -97,7 +136,10 @@ class Assistant:
 
     def _reply(self, text):
         if self.tts is not None:
-            self.tts.speak(text)
+            try:
+                self.tts.speak(text)
+            except Exception as e:
+                log.warning("TTS failed: %s", type(e).__name__)
         return text
 
     def status(self):

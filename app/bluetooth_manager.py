@@ -15,7 +15,7 @@ from .protocol import (EAR_AUDIO_IN_UUID, EAR_BATTERY_UUID, EAR_CONTROL_UUID,
                        EAR_SERVICE_UUID, LIP_AUDIO_OUT_UUID, LIP_BATTERY_UUID,
                        LIP_CONTROL_UUID, LIP_SERVICE_UUID, encode_control)
 
-log = get_logger("beru.bluetooth")
+log = get_logger("smart_voice_earring.bluetooth")
 
 # --- Audio-path evaluation (honest engineering, not a claim) ----------------
 def evaluate_audio_path(sample_rate_hz=16000, bits_per_sample=8, mtu=247,
@@ -34,6 +34,9 @@ def evaluate_audio_path(sample_rate_hz=16000, bits_per_sample=8, mtu=247,
     design the product SoC choice around BLE Audio/LC3 if the chosen chip
     and target phones support it; keep Classic only as fallback for ear.
     """
+    if sample_rate_hz <= 0 or bits_per_sample <= 0 or mtu <= 0 \
+            or connection_interval_ms <= 0:
+        raise ValueError("audio-path parameters must be > 0")
     payload_bps = sample_rate_hz * bits_per_sample
     packets_per_s = payload_bps / 8 / 180
     return {
@@ -116,21 +119,29 @@ class BleTransport:
 
     async def connect(self):  # pragma: no cover - hardware
         bleak = self._bleak()
-        for role, name in (("ear", self.config.ble_ear_name),
-                           ("lip", self.config.ble_lip_name)):
-            if name not in self.allowed_names:
-                raise DeviceError("device %s not in paired allowlist" % name)
-            device = await bleak.BleakScanner.find_device_by_name(name, timeout=10)
-            if device is None:
-                raise DeviceError("%s (%s) not found" % (role, name))
-            client = bleak.BleakClient(device)  # OS bonding/encryption required
-            await client.connect()
-            self.clients[role] = client
-            if role == "lip":
-                await client.start_notify(
-                    LIP_AUDIO_OUT_UUID,
-                    lambda _c, data: self.notifications.put_nowait(bytes(data)))
-            log.info("BLE %s connected", role)
+        try:
+            for role, name in (("ear", self.config.ble_ear_name),
+                               ("lip", self.config.ble_lip_name)):
+                if name not in self.allowed_names:
+                    raise DeviceError(
+                        "device %s not in paired allowlist" % name)
+                device = await bleak.BleakScanner.find_device_by_name(
+                    name, timeout=10)
+                if device is None:
+                    raise DeviceError("%s (%s) not found" % (role, name))
+                # OS bonding/encryption required before voice data flows.
+                client = bleak.BleakClient(device)
+                await client.connect()
+                self.clients[role] = client
+                if role == "lip":
+                    await client.start_notify(
+                        LIP_AUDIO_OUT_UUID,
+                        lambda _c, data: self.notifications.put_nowait(
+                            bytes(data)))
+                log.info("BLE %s connected", role)
+        except Exception:
+            await self.disconnect()   # never leave one piece connected
+            raise
         return True
 
     async def disconnect(self):  # pragma: no cover - hardware
@@ -143,15 +154,16 @@ class BleTransport:
 
     @property
     def connected(self):
-        return bool(self.clients) and all(
+        return set(self.clients) == {"ear", "lip"} and all(
             c.is_connected for c in self.clients.values())
 
     async def send_control(self, state, volume=70):  # pragma: no cover
+        if set(self.clients) != {"ear", "lip"}:
+            raise DeviceError("ear and lip must both be connected")
         data = encode_control(state, volume)
         for role in ("ear", "lip"):
-            if role in self.clients:
-                await self.clients[role].write_gatt_char(
-                    self.CHARS[role + "_control"], data)
+            await self.clients[role].write_gatt_char(
+                self.CHARS[role + "_control"], data)
 
     async def send_audio_packet(self, packet):  # pragma: no cover
         client = self.clients.get("ear")
@@ -162,6 +174,8 @@ class BleTransport:
         return 0
 
     async def battery(self, role="ear"):  # pragma: no cover - hardware
+        if role not in ("ear", "lip"):
+            raise DeviceError("unknown role %r (ear or lip)" % (role,))
         client = self.clients.get(role)
         if client is None:
             raise DeviceError("%s not connected" % role)
@@ -178,6 +192,8 @@ class BluetoothManager:
 
     def __init__(self, transport, max_attempts=5, base_delay_s=1.0,
                  sleep=asyncio.sleep):
+        if max_attempts < 1 or base_delay_s < 0:
+            raise ValueError("max_attempts must be >= 1, delay >= 0")
         self.transport = transport
         self.max_attempts = max_attempts
         self.base_delay_s = base_delay_s
@@ -185,11 +201,13 @@ class BluetoothManager:
         self.state = "disconnected"   # disconnected|connecting|connected|error
         self.last_error = None
         self.reconnects = 0
+        self._explicitly_disconnected = False
 
     async def discover(self, timeout=5):
         return await self.transport.discover(timeout)
 
     async def connect(self):
+        self._explicitly_disconnected = False
         self.state = "connecting"
         last = None
         for i, delay in enumerate([0] + reconnect_delays(
@@ -210,11 +228,16 @@ class BluetoothManager:
                           % self.max_attempts) from last
 
     async def ensure_connected(self):
-        if not self.transport.connected:
-            return await self.connect()
-        return True
+        if self.transport.connected:
+            self.state = "connected"   # transport may pre-date the manager
+            return True
+        if self._explicitly_disconnected:
+            raise DeviceError("device was disconnected on purpose; "
+                              "call connect() to reconnect")
+        return await self.connect()
 
     async def disconnect(self):
+        self._explicitly_disconnected = True
         await self.transport.disconnect()
         self.state = "disconnected"
 
@@ -225,11 +248,15 @@ class BluetoothManager:
             await result
 
     async def battery(self, role=None):
+        await self.ensure_connected()
         result = self.transport.battery(role) if role else \
             self.transport.battery()
         return await result if inspect.isawaitable(result) else result
 
     def status(self):
+        if self.transport.connected and self.state == "disconnected" \
+                and not self._explicitly_disconnected:
+            self.state = "connected"
         return {"bt_state": self.state, "last_error": self.last_error,
                 "reconnects": self.reconnects,
                 "device": self.transport.status()}
