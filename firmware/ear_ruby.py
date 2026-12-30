@@ -1,4 +1,4 @@
-"""Ear ruby firmware v2 (CircuitPython-style). UNTESTED ON HARDWARE.
+"""Ear Ruby firmware sketch v3 (CircuitPython-style). UNTESTED ON HARDWARE.
 
 First hardware prototype target: ~12 mm (not 8 mm). Reliability and
 safety first: prove audio + BLE + battery at 12 mm, miniaturize later.
@@ -6,8 +6,6 @@ Needs: nRF52840 BLE board, speaker/bone-conduction transducer + amp,
 LiPo + charger IC chosen/supervised by a qualified person.
 Copy app/protocol.py constants here on the board (no package imports).
 """
-import time
-
 try:
     import board  # noqa
     ON_HARDWARE = True
@@ -25,13 +23,14 @@ BATTERY_REPORT_S = 30
 
 
 def battery_percent(raw_adc):
+    raw_adc = max(0, min(65535, raw_adc))
     volts = raw_adc / 65535.0 * 3.3 * 2  # assumed 1:1 divider; calibrate!
     return max(0, min(100, int((volts - 3.3) / 0.9 * 100)))
 
 
 def main():
     if not ON_HARDWARE:
-        print("Ear ruby v2 firmware: run on CircuitPython BLE hardware.")
+        print("Ear Ruby v3 firmware sketch: run on CircuitPython BLE hardware.")
         print("Advertises", ADVERTISED_NAME, SERVICE_UUID,
               "target ~%dmm, UNTESTED" % TARGET_SIZE_MM)
         return

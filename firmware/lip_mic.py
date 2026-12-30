@@ -1,11 +1,10 @@
-"""Lip microphone firmware v2 (CircuitPython-style). UNTESTED ON HARDWARE.
+"""Mouth-side microphone firmware sketch v3 (CircuitPython-style).
+UNTESTED ON HARDWARE.
 
-External stud below the lip, outside the mouth, microphone only. No camera.
+Visible earring piece worn near the mouth, microphone only. No camera.
 First prototype ~12 mm class test unit; mic-active must be visible to the
 user (status flag + phone UI). Never record secretly.
 """
-import time
-
 try:
     import board  # noqa
     ON_HARDWARE = True
@@ -29,11 +28,12 @@ def frame_energy(samples):
 
 def main():
     if not ON_HARDWARE:
-        print("Lip mic v2 firmware: run on CircuitPython BLE hardware.")
+        print("Mouth-side mic v3 firmware sketch: run on CircuitPython BLE hardware.")
         print("Advertises", ADVERTISED_NAME, SERVICE_UUID, "UNTESTED")
         return
     # Hardware bring-up TODO (see docs/hardware-testing.md):
-    # 1. PDM MEMS mic 16 kHz; VAD gate in IDLE, stream in LISTENING,
+    # 1. PDM MEMS mic 16 kHz; no streaming in IDLE (wake strategy is
+    #    still to be proven), stream only in LISTENING,
     #    mute in ANSWERING. Sequence + CRC per app/protocol.py.
     # 2. Battery/status notify; mic-active flag while streaming.
     # 3. On disconnect: stop streaming, re-advertise with backoff.
