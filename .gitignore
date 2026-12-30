@@ -1,0 +1,15 @@
+# Secrets and personal data — never commit these
+.env
+voiceprint.json
+*.wav
+*.mp3
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local artifacts
+*.zip
+.DS_Store
